@@ -1,0 +1,7 @@
+{"id": "q1", "query": "What target token range do product docs need?", "expected": "300 - 500"}
+{"id": "q2", "query": "Is overlap free when chunking?", "expected": "overlap inflates the index"}
+{"id": "q3", "query": "What should be repeated when a Markdown table has to be split?", "expected": "repeat the header and separator"}
+{"id": "q4", "query": "How much does a twenty percent duplicate share shrink the effective index?", "expected": "five times smaller"}
+{"id": "q5", "query": "What is the first step of measuring recall before embedding?", "expected": "Pick twenty real questions"}
+{"id": "q6", "query": "Which rule catches table rows without a header?", "keywords": ["RCL002", "table rows without a header"]}
+{"id": "q7", "query": "Which rule catches a chunk over the token budget?", "expected": "RCL004"}

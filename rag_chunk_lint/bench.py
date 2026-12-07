@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from .chunkers import normalize_strategy
+from .eval import QueryItem, RetrievalScore, evaluate_retrieval
 from .lint import LintOptions, lint_chunks
 from .loaders import chunks_from_documents
 from .models import LintResult
@@ -23,6 +24,7 @@ class BenchRow:
     errors: int = 0
     warnings: int = 0
     by_code: Dict[str, int] = field(default_factory=dict)
+    retrieval: Optional[RetrievalScore] = None
 
     def top_rule(self) -> str:
         if not self.by_code:
@@ -38,6 +40,8 @@ def run_bench(
     overlap: int = 0,
     lint_options: LintOptions = None,
     inject_headings: bool = False,
+    queries: Optional[Sequence[QueryItem]] = None,
+    top_k: int = 3,
 ) -> List[BenchRow]:
     options = lint_options or LintOptions(max_tokens=chunk_size)
     rows: List[BenchRow] = []
@@ -63,6 +67,7 @@ def run_bench(
                 errors=result.errors,
                 warnings=result.warnings,
                 by_code=dict(result.by_code),
+                retrieval=evaluate_retrieval(chunks, queries, top_k) if queries else None,
             )
         )
     return rows

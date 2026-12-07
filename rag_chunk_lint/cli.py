@@ -10,10 +10,11 @@ from typing import List, Optional, Sequence
 from . import __version__
 from .bench import run_bench
 from .chunkers import STRATEGIES
+from .eval import DEFAULT_TOP_K, QueryItem, load_queries
 from .lint import LintOptions, gate_failed, lint_chunks
 from .loaders import InputError, load_documents, load_input
 from .models import parse_rule_codes
-from .report import bench_json, lint_json, render_bench, render_lint
+from .report import bench_json, lint_json, render_bench, render_bench_markdown, render_lint
 
 COMMANDS = ("lint", "bench")
 
@@ -23,6 +24,7 @@ EPILOG = """examples:
   rag-chunk-lint docs/ --strategy markdown --chunk-size 400 --max-tokens 500
   rag-chunk-lint chunks.jsonl --secrets --limit 0
   rag-chunk-lint bench handbook.md --strategies fixed,sentence,markdown,recursive
+  rag-chunk-lint bench handbook.md --queries queries.jsonl --top-k 5
   rag-chunk-lint bench docs/ --chunk-size 300 --overlap 50 --json
 
 exit codes:
@@ -84,6 +86,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="prepend the Markdown heading path to follow-up chunks of a section",
     )
     bench_parser.add_argument("--json", action="store_true", help="emit JSON instead of text")
+    bench_parser.add_argument(
+        "--markdown", action="store_true", help="emit a Markdown table instead of text"
+    )
+    bench_parser.add_argument(
+        "--queries",
+        metavar="PATH",
+        help=(
+            "evaluate retrieval quality with a .jsonl/.json query set: "
+            '[{"query": "...", "expected": "..." | ["..."], "keywords": ["..."]}]'
+        ),
+    )
+    bench_parser.add_argument(
+        "--top-k",
+        type=int,
+        default=DEFAULT_TOP_K,
+        metavar="N",
+        help=f"chunks retrieved per query for Recall@k (default: {DEFAULT_TOP_K})",
+    )
     bench_parser.add_argument(
         "--glob",
         default="*.md,*.markdown,*.txt",
@@ -235,12 +255,17 @@ def _cmd_lint(args: argparse.Namespace) -> int:
 
 
 def _cmd_bench(args: argparse.Namespace) -> int:
+    if args.json and args.markdown:
+        raise ValueError("use only one of --json / --markdown")
     strategies = [part.strip() for part in args.strategies.split(",") if part.strip()]
     if not strategies:
         raise ValueError("--strategies is empty")
+    if args.top_k < 1:
+        raise ValueError("--top-k must be at least 1")
     options = _lint_options(args)
     max_tokens = args.max_tokens if args.max_tokens > 0 else args.chunk_size
     options.max_tokens = max_tokens
+    queries: List[QueryItem] = load_queries(args.queries) if args.queries else []
     documents = load_documents(args.path, _globs(args.glob))
     rows = run_bench(
         documents,
@@ -249,6 +274,8 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         overlap=args.overlap,
         lint_options=options,
         inject_headings=args.inject_headings,
+        queries=queries,
+        top_k=args.top_k,
     )
     if args.json:
         payload = bench_json(
@@ -258,8 +285,22 @@ def _cmd_bench(args: argparse.Namespace) -> int:
             args.overlap,
             max_tokens,
             version=__version__,
+            query_path=args.queries,
         )
         sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    elif args.markdown:
+        sys.stdout.write(
+            render_bench_markdown(
+                rows,
+                args.path,
+                args.chunk_size,
+                args.overlap,
+                inject_headings=args.inject_headings,
+                max_tokens=max_tokens,
+                query_path=args.queries,
+            )
+            + "\n"
+        )
     else:
         sys.stdout.write(
             render_bench(
@@ -269,6 +310,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
                 args.overlap,
                 inject_headings=args.inject_headings,
                 max_tokens=max_tokens,
+                query_path=args.queries,
             )
             + "\n"
         )

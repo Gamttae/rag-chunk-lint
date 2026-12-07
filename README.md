@@ -117,6 +117,44 @@ and recursive cuts fall inside sentences, and the sentence strategy saws through
 `--inject-headings` prepends the heading path (`Retrieval Handbook > Chunk sizing`) to
 follow-up chunks of a section; the extra tokens show up in the totals.
 
+### Evaluate retrieval with your own questions
+
+Chunk shape is only a proxy. Point `bench` at a query set and it also measures whether each
+strategy's chunks are *findable*: every strategy is indexed with a small BM25 model (standard
+library only) and scored with Recall@k and MRR against the answer text each query names.
+
+```console
+$ rag-chunk-lint bench examples/handbook.md --chunk-size 300 --overlap 50 \
+    --queries examples/queries.jsonl
+Strategy comparison  examples/handbook.md  (chunk size 300 est. tokens, overlap 50)
+Retrieval  examples/queries.jsonl  (7 queries, top-3, BM25 lexical)
+
+strategy   chunks  avg tok  p50  p95  max  total  errors  warn  top rule   recall@3   MRR  hit score
+fixed           5    253.2  299  307  309  1,266       3     6  RCL003 x5      1.00  0.86       5.89
+sentence        5    245.2  249  288  288  1,226       1     2  RCL002 x2      1.00  0.90       6.38
+markdown        9    119.1  115  180  194  1,072       0     0  -              1.00  0.93       8.77
+recursive       5    238.6  249  286  288  1,193       0     2  RCL003 x1      0.86  0.86       5.87
+```
+
+Every query record needs the question plus the text that identifies the right chunk:
+
+```jsonc
+// .jsonl - one object per line; .json - an array or {"queries": [...]}
+{"id": "q1", "query": "What target token range do product docs need?", "expected": "300 - 500"}
+{"id": "q2", "query": "Which rule catches table rows without a header?", "keywords": ["RCL002", "header"]}
+```
+
+- `query` (also `question`, `q`) is the search string.
+- `expected` (also `answer_substrings`, `expected_substrings`) takes a string or a list; a
+  retrieved chunk counts when it contains **any** of them, case-insensitively and with
+  whitespace collapsed.
+- `keywords` takes a string or a list; a chunk counts when it contains **all** of them.
+
+`--top-k N` (default 3) sets how many chunks the retriever returns. `--markdown` prints the
+same table as a Markdown table, and `--json` adds a `queries` object plus a `retrieval` block
+per strategy (`hits`, `recall_at_k`, `mrr`, `mean_hit_score`). Without `--queries`, `bench`
+behaves exactly as before.
+
 ## CI gate
 
 ```bash
@@ -144,6 +182,9 @@ Use it before the embedding job:
 `summary.tokens {min,p50,p95,max,mean,total}`, `summary.issues {errors,warnings,by_code}`,
 `issues[] {code,rule,severity,chunk_id,source,index,location,message,detail}`, and the options
 that produced it. Chunk text itself is not included — ids are enough to join back.
+`bench --json` also carries `queries {path,count,top_k,retriever}` (or `null`) and a
+`retrieval {queries,top_k,hits,recall_at_k,mrr,mean_hit_score}` block per strategy when
+`--queries` is used.
 
 ## Token estimate
 
@@ -181,14 +222,20 @@ estimate is usually within 10–15 percent, for code it under-counts, for CJK it
   pattern is not a substitute for a real secret scanner.
 - **Everything is loaded into memory.** Chunk text and token counts are held at once; split
   multi-gigabyte corpora before linting.
-- **The benchmark measures chunk shape, not retrieval quality.** A strategy that wins here can
-  still lose on your question set; use this to eliminate broken strategies, then evaluate recall
-  with real queries.
+- **The benchmark measures chunk shape by default.** Without `--queries` it reports size and
+  lint findings, not retrieval quality. With `--queries` it adds Recall@k, MRR and a mean hit
+  score from a BM25 lexical retriever — an honest lower bound, not a substitute for evaluating
+  your real embedding model. Paraphrases and synonyms that embeddings would match can miss
+  here, and BM25 rewards chunks that repeat the answer words, which can favour overlap.
+- **`expected` matching is literal.** The reference text must appear in the chunk after
+  case-folding and whitespace collapsing; a paraphrase ("five times smaller" vs "a fifth of
+  the size") will not match. Keep `expected` short and verbatim.
 
 ## Examples
 
-`examples/chunks-bad.jsonl` is a deliberately broken chunk set (one issue of each kind) and
-`examples/handbook.md` is a clean Markdown document used for the benchmark above. Both are
+`examples/chunks-bad.jsonl` is a deliberately broken chunk set (one issue of each kind),
+`examples/handbook.md` is a clean Markdown document used for the benchmark above, and
+`examples/queries.jsonl` is a seven-question evaluation set written against that handbook. Both are
 small and meant to be edited as you try the rules.
 
 ## License

@@ -114,6 +114,7 @@ def render_bench(
     overlap: int,
     inject_headings: bool = False,
     max_tokens: int = 0,
+    query_path: str | None = None,
 ) -> str:
     lines: List[str] = []
     title = f"{path}  (chunk size {chunk_size} est. tokens, overlap {overlap}"
@@ -121,59 +122,128 @@ def render_bench(
         title += ", heading path prepended"
     title += ")"
     lines.append("Strategy comparison  " + title)
+    retrieval = rows[0].retrieval if rows and rows[0].retrieval is not None else None
+    if retrieval is not None:
+        label = f"{query_path}  " if query_path else ""
+        lines.append(
+            f"Retrieval  {label}({retrieval.queries} queries, top-{retrieval.top_k}, BM25 lexical)"
+        )
     lines.append("")
+    headers = [
+        "strategy",
+        "chunks",
+        "avg tok",
+        "p50",
+        "p95",
+        "max",
+        "total",
+        "errors",
+        "warn",
+        "top rule",
+    ]
+    aligns = ["left"] + ["right"] * 8 + ["left"]
+    if retrieval is not None:
+        headers += [f"recall@{retrieval.top_k}", "MRR", "hit score"]
+        aligns += ["right", "right", "right"]
     table_rows = []
     for row in rows:
-        table_rows.append(
-            [
-                row.strategy,
-                commas(row.chunks),
-                f"{row.avg_tokens:.1f}",
-                commas(row.p50),
-                commas(row.p95),
-                commas(row.max_tokens),
-                commas(row.total_tokens),
-                commas(row.errors),
-                commas(row.warnings),
-                row.top_rule(),
+        cells = [
+            row.strategy,
+            commas(row.chunks),
+            f"{row.avg_tokens:.1f}",
+            commas(row.p50),
+            commas(row.p95),
+            commas(row.max_tokens),
+            commas(row.total_tokens),
+            commas(row.errors),
+            commas(row.warnings),
+            row.top_rule(),
+        ]
+        if retrieval is not None:
+            score = row.retrieval
+            cells += [
+                f"{score.recall_at_k:.2f}" if score else "-",
+                f"{score.mrr:.2f}" if score else "-",
+                f"{score.mean_hit_score:.2f}" if score else "-",
             ]
-        )
-    lines.extend(
-        _table(
-            [
-                "strategy",
-                "chunks",
-                "avg tok",
-                "p50",
-                "p95",
-                "max",
-                "total",
-                "errors",
-                "warn",
-                "top rule",
-            ],
-            table_rows,
-            [
-                "left",
-                "right",
-                "right",
-                "right",
-                "right",
-                "right",
-                "right",
-                "right",
-                "right",
-                "left",
-            ],
-        )
-    )
+        table_rows.append(cells)
+    lines.extend(_table(headers, table_rows, aligns))
     lines.append("")
+    if retrieval is not None:
+        lines.append(
+            "Recall@k counts a query as a hit when any retrieved chunk contains its "
+            "expected answer text; MRR is the mean reciprocal rank of the first such chunk."
+        )
+        lines.append(
+            "BM25 is lexical: paraphrase and synonym queries can miss where embeddings succeed."
+        )
     if max_tokens:
         lines.append(f"RCL004 compares chunk size against --max-tokens {max_tokens}.")
     lines.append(
         f"Token estimate: CJK {CJK_CHARS_PER_TOKEN} chars/token, "
         f"everything else {OTHER_CHARS_PER_TOKEN} chars/token"
     )
+    return "\n".join(lines)
+
+
+def render_bench_markdown(
+    rows: Sequence[Any],
+    path: str,
+    chunk_size: int,
+    overlap: int,
+    inject_headings: bool = False,
+    max_tokens: int = 0,
+    query_path: str | None = None,
+) -> str:
+    """The same strategy table as GitHub-flavoured Markdown."""
+
+    retrieval = rows[0].retrieval if rows and rows[0].retrieval is not None else None
+    title = f"**Chunking strategies** — `{path}` (chunk size {chunk_size}, overlap {overlap}"
+    if inject_headings:
+        title += ", heading path prepended"
+    title += ")"
+    lines = [title, ""]
+    if retrieval is not None:
+        label = f" `{query_path}`" if query_path else ""
+        lines.append(
+            f"Retrieval{label}: {retrieval.queries} queries, top-{retrieval.top_k}, "
+            "BM25 lexical."
+        )
+        lines.append("")
+    headers = ["strategy", "chunks", "avg tok", "p50", "p95", "errors", "warn"]
+    aligns = ["left"] + ["right"] * 6
+    if retrieval is not None:
+        headers += [f"recall@{retrieval.top_k}", "MRR", "hit score"]
+        aligns += ["right", "right", "right"]
+    lines.append("| " + " | ".join(headers) + " |")
+    lines.append("| " + " | ".join("---:" if a == "right" else "---" for a in aligns) + " |")
+    for row in rows:
+        cells = [
+            row.strategy,
+            commas(row.chunks),
+            f"{row.avg_tokens:.1f}",
+            commas(row.p50),
+            commas(row.p95),
+            commas(row.errors),
+            commas(row.warnings),
+        ]
+        if retrieval is not None:
+            score = row.retrieval
+            cells += [
+                f"{score.recall_at_k:.2f}" if score else "-",
+                f"{score.mrr:.2f}" if score else "-",
+                f"{score.mean_hit_score:.2f}" if score else "-",
+            ]
+        lines.append("| " + " | ".join(cells) + " |")
+    lines.append("")
+    if retrieval is not None:
+        lines.append(
+            "Recall@k is the share of queries with a relevant chunk in the top k; MRR is the "
+            "mean reciprocal rank of the first relevant chunk. The retriever is BM25, so "
+            "results are a lexical lower bound, not semantic recall."
+        )
+    if max_tokens:
+        lines.append(f"RCL004 compares chunk size against `--max-tokens {max_tokens}`.")
     return "\n".join(lines)
 
 
@@ -234,7 +304,9 @@ def bench_json(
     overlap: int,
     max_tokens: int,
     version: str = "0.0.0",
+    query_path: str | None = None,
 ) -> Dict[str, Any]:
+    retrieval = rows[0].retrieval if rows and rows[0].retrieval is not None else None
     return {
         "tool": TOOL,
         "version": version,
@@ -242,6 +314,16 @@ def bench_json(
         "chunk_size": chunk_size,
         "overlap": overlap,
         "max_tokens": max_tokens,
+        "queries": (
+            {
+                "path": query_path,
+                "count": retrieval.queries,
+                "top_k": retrieval.top_k,
+                "retriever": "bm25",
+            }
+            if retrieval is not None
+            else None
+        ),
         "strategies": [
             {
                 "strategy": row.strategy,
@@ -254,6 +336,7 @@ def bench_json(
                 "errors": row.errors,
                 "warnings": row.warnings,
                 "by_code": dict(row.by_code),
+                "retrieval": row.retrieval.to_dict() if row.retrieval is not None else None,
             }
             for row in rows
         ],
